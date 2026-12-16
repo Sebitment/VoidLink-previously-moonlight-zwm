@@ -1,0 +1,78 @@
+# PadLink 阶段 0：在 GitHub 云端 Mac 上编译“未签名 IPA”
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      scheme:
+        description: "Scheme 名称（留空=自动识别；VoidLink 填 VoidLink，Moonlight 填 Moonlight）"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: 拉取代码（含子模块 moonlight-common-c 等）
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: 下载预编译依赖（Moonlight 需要；没有该脚本时自动跳过）
+        run: |
+          if [ -f setup-deps.py ]; then python3 setup-deps.py; else echo "无 setup-deps.py，跳过"; fi
+
+      - name: 显示 Xcode 版本
+        run: xcodebuild -version
+
+      - name: 自动识别工程与 Scheme
+        run: |
+          set -e
+          PROJ=$(ls -d *.xcodeproj | head -n1)
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          xcodebuild -list -project "$PROJ"
+          SCHEME="${{ github.event.inputs.scheme }}"
+          if [ -z "$SCHEME" ]; then
+            SCHEME=$(xcodebuild -list -json -project "$PROJ" | PROJ="$PROJ" python3 -c '
+          import json, os, sys
+          s = json.load(sys.stdin)["project"]["schemes"]
+          name = os.environ["PROJ"].replace(".xcodeproj", "")
+          if name in s:
+              print(name)
+          else:
+              pick = [x for x in s if not any(k in x.lower() for k in ("tv", "test", "widget", "extension", "preview"))]
+              print((pick or s)[0])')
+          fi
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          echo "使用工程: $PROJ  Scheme: $SCHEME"
+
+      - name: 编译（不签名）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" CODE_SIGN_ENTITLEMENTS="" \
+            build | tail -n 200
+
+      - name: 打包成 IPA
+        run: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n1)
+          echo "找到 App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry unsigned.ipa Payload
+          ls -lh unsigned.ipa
+
+      - name: 上传 IPA（在本次运行页面底部 Artifacts 下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipa
+          path: unsigned.ipa
+          retention-days: 14
