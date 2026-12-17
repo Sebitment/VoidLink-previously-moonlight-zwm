@@ -17,6 +17,8 @@
 #import "TemporaryHost.h"
 #import "TemporaryApp.h"
 
+#import "PadLinkUsbTunnel.h"
+
 #if TARGET_OS_TV
 @interface AppDelegate ()
 @property (nonatomic, strong) TemporarySettings *tvOSInitialSettingsSnapshot;
@@ -71,6 +73,9 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     // Override point for command tool customization after application launch (works only when user default is nil)
     [CommandManager presetDefaultCommands];
+    
+    [[PadLinkUsbTunnel shared] start];
+
     [GenericUtils installSegmentedControlPreviousSelectionTracking];
     [IAPManager shared];
     [IAPManager refreshPurchaseCache];
